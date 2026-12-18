@@ -44,8 +44,14 @@ jobs:
           echo "::error::Missing GitHub Secret SIGNING_KEY_BASE64. Please add SIGNING_KEY_BASE64, SIGNING_STORE_PASS, SIGNING_KEY_ALIAS, SIGNING_KEY_PASS in repo Settings -> Secrets and variables -> Actions."
           exit 1
         fi
-        printf '%s' "$SIGNING_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/release.p12"
-        keytool -list -storetype PKCS12 -keystore "${RUNNER_TEMP}/release.p12" -storepass "$SIGNING_STORE_PASS"
+        if ! printf '%s' "$SIGNING_KEY_BASE64" | tr -d '\r\n\t ' | base64 -d > "${RUNNER_TEMP}/release.p12" 2>"${RUNNER_TEMP}/b64.err"; then
+          echo "::error::base64 decode failed: $(cat "${RUNNER_TEMP}/b64.err")"
+          exit 1
+        fi
+        if ! keytool -list -storetype PKCS12 -keystore "${RUNNER_TEMP}/release.p12" -storepass "$SIGNING_STORE_PASS" 2>"${RUNNER_TEMP}/kt.err"; then
+          echo "::error::keytool list failed: $(tr '\n' ' ' < "${RUNNER_TEMP}/kt.err")"
+          exit 1
+        fi
     - name: Build release APK
       env:
         SIGNING_KEYSTORE_PATH: ${{ runner.temp }}/release.p12
