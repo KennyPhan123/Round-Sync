@@ -633,7 +633,7 @@ public class Rclone {
                 createCommandWithOptions("serve", commandProtocol, "--addr", address, path)));
 
         if (protocol == SERVE_PROTOCOL_WEBDAV) {
-            // Optimized for smooth 4K Remux streaming & downloading without disk cache
+            // Optimized for smooth 4K Remux streaming & downloading without disk cache (verified for rclone v1.71.0)
             params.add("--read-only");
             params.add("--vfs-cache-mode");
             params.add("off");
@@ -643,13 +643,10 @@ public class Rclone {
             params.add("1G");
             params.add("--buffer-size");
             params.add("64M");
-            params.add("--vfs-handle-caching");
-            params.add("5s");
             params.add("--dir-cache-time");
             params.add("1000h");
             params.add("--poll-interval");
             params.add("15s");
-            params.add("--vfs-refresh");
             if (remote.isRemoteType(RemoteItem.GOOGLE_DRIVE)) {
                 params.add("--drive-pacer-min-sleep");
                 params.add("10ms");

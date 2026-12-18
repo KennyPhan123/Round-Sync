@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.Fragments;
 
 import static ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity;
 import static ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult;
+import static ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService;
 import static ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartService;
 
 import android.annotation.SuppressLint;
@@ -589,8 +590,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             (new SyncManager(this.context)).queueEphemeral(ephemeralTask);
 
         } else if (requestCode == STREAMING_INTENT_RESULT) {
-            Intent serveIntent = new Intent(getContext(), StreamingService.class);
-            context.stopService(serveIntent);
+            if (!StreamingService.isServingPinned(context)) {
+                Intent serveIntent = new Intent(getContext(), StreamingService.class);
+                context.stopService(serveIntent);
+            }
         }
     }
 
@@ -749,9 +752,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             return;
         }
 
-        // GH-87: Release old stream
-        context.stopService(new Intent(context, StreamingService.class));
-
         Intent intent = new Intent(getContext(), StreamingService.class);
         intent.putExtra(StreamingService.SERVE_PATH_ARG, currentPath);
         intent.putExtra(StreamingService.REMOTE_ARG, remote);
@@ -776,7 +776,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             default:
                 return;
         }
-        tryStartService(context, intent);
+        tryStartForegroundService(context, intent);
     }
 
     private void emptyTrash() {
@@ -876,12 +876,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     @Override
     public void onClickAudio(FileItem fileItem) {
-        new StreamTask(StreamTask.OPEN_AS_AUDIO).execute(fileItem);
+        new StreamTask(StreamTask.OPEN_AS_AUDIO).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
     }
 
     @Override
     public void onClickVideo(FileItem fileItem) {
-        new StreamTask(StreamTask.OPEN_AS_VIDEO).execute(fileItem);
+        new StreamTask(StreamTask.OPEN_AS_VIDEO).executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
     }
 
     @Override
@@ -1251,7 +1251,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         String type = fileItem.getMimeType();
         if (type.startsWith("video/") || type.startsWith("audio/")) {
             // stream video or audio
-            new StreamTask().execute(fileItem);
+            new StreamTask().executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR, fileItem);
         } else {
             // download and open
             new DownloadAndOpen().execute(fileItem);
@@ -1377,9 +1377,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                             default:
                                 return;
                         }
-                        // GH-87: Release old server
-                        context.stopService(new Intent(context, StreamingService.class));
-                        tryStartService(context, intent);
+                        tryStartForegroundService(context, intent);
                     });
                     builder.setTitle(R.string.pick_a_protocol);
                     builder.show();
@@ -1979,6 +1977,8 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         private FileItem fileItem;
         private Intent intent;
 
+        private boolean reusedActiveWebDav;
+
         StreamTask() {
             this(-1);
         }
@@ -2006,20 +2006,36 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 return false;
             }
             fileItem = fileItems[0];
-            int port = allocatePort(8080, true);
-            serveIntent = new Intent(context, StreamingService.class);
-            serveIntent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
-            serveIntent.putExtra(StreamingService.REMOTE_ARG, remote);
-            serveIntent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false);
-            serveIntent.putExtra(StreamingService.SERVE_PORT, port);
-            // GH-87: Release old stream
-            context.stopService(new Intent(context, StreamingService.class));
-            tryStartService(context, serveIntent);
-
-            Uri uri = Uri.parse("http://127.0.0.1:" + port)
-                    .buildUpon()
-                    .appendPath(fileItem.getName())
-                    .build();
+            int activeWebDavPort = StreamingService.getActiveUnauthWebDavPort(remoteName, directoryObject.getCurrentPath());
+            String activeRelPath = activeWebDavPort > 0
+                    ? StreamingService.getRelativePathForActiveWebDav(remoteName, fileItem.getPath())
+                    : null;
+            int port;
+            Uri uri;
+            if (activeWebDavPort > 0 && activeRelPath != null && !activeRelPath.isEmpty()) {
+                reusedActiveWebDav = true;
+                port = activeWebDavPort;
+                Uri.Builder uriBuilder = Uri.parse("http://127.0.0.1:" + port).buildUpon();
+                for (String segment : activeRelPath.split("/")) {
+                    if (!segment.isEmpty()) {
+                        uriBuilder.appendPath(segment);
+                    }
+                }
+                uri = uriBuilder.build();
+            } else {
+                reusedActiveWebDav = false;
+                port = allocatePort(8080, true);
+                serveIntent = new Intent(context, StreamingService.class);
+                serveIntent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.getPath());
+                serveIntent.putExtra(StreamingService.REMOTE_ARG, remote);
+                serveIntent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false);
+                serveIntent.putExtra(StreamingService.SERVE_PORT, port);
+                tryStartForegroundService(context, serveIntent);
+                uri = Uri.parse("http://127.0.0.1:" + port)
+                        .buildUpon()
+                        .appendPath(fileItem.getName())
+                        .build();
+            }
 
             intent = new Intent(Intent.ACTION_VIEW);
 
@@ -2047,13 +2063,12 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             boolean available = false;
             while (waitTime > 0) {
                 long waitStart = System.nanoTime();
-                try {
+                try (Response response = client.newCall(request).execute()) {
                     FLog.v(TAG, "doInBackground: HEAD %s", uri.toString());
-                    Response response = client.newCall(request).execute();
                     code = response.code();
 
                     if(BuildConfig.DEBUG) {
-                        Map<String, List<String>> headerFields =  response.headers().toMultimap();
+                        Map<String, List<String>> headerFields = response.headers().toMultimap();
                         String headers = StreamSupport.stream(headerFields.keySet())
                                 .map(k -> k + '=' + headerFields.get(k))
                                 .collect(Collectors.joining(",", "{", "}"));
@@ -2082,14 +2097,6 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         @Override
         protected void onPostExecute(Boolean success) {
             if (!isRunning) {
-                // TODO: restructure user flow
-                //       1) Start the host service and display a notification
-                //          "Loading file for streaming"
-                //       2) If the stream becomes available, set notification
-                //          intent to start stream
-                //          a) The user has not navigated away -> invoke Intent
-                //          b) The user has navigated away -> Send an intent to
-                //             the service to update its notification
                 FLog.w(TAG, "Streaming failed: user navigated away before stream could load");
                 return;
             }
@@ -2099,10 +2106,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                 if (null == activity) {
                     return;
                 }
-                tryStartActivityForResult(activity, intent, STREAMING_INTENT_RESULT);
+                if (reusedActiveWebDav) {
+                    tryStartActivity(activity, intent);
+                } else {
+                    tryStartActivityForResult(activity, intent, STREAMING_INTENT_RESULT);
+                }
             } else {
                 Toasty.error(context, getString(R.string.streaming_task_failed), Toast.LENGTH_LONG, true).show();
-                context.stopService(serveIntent);
+                if (!reusedActiveWebDav && serveIntent != null) {
+                    context.stopService(serveIntent);
+                }
             }
         }
     }

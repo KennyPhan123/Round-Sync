@@ -99,6 +99,14 @@ public class ActivityHelper {
         }
     }
 
+    public static void tryStartForegroundService(@NonNull Context context, @NonNull Intent intent) {
+        try {
+            ContextCompat.startForegroundService(context, intent);
+        } catch (IllegalStateException | SecurityException e) {
+            FLog.e(TAG, "Host context state is invalid, not starting foreground service", e);
+        }
+    }
+
     public static void applyTheme(Activity activity) {
         applyDarkMode(activity);
     }

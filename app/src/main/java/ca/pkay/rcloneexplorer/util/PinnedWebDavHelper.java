@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import ca.pkay.rcloneexplorer.Items.RemoteItem;
@@ -169,8 +168,6 @@ public final class PinnedWebDavHelper {
             return false;
         }
 
-        context.stopService(new Intent(context, StreamingService.class));
-
         Intent intent = new Intent(context, StreamingService.class);
         intent.putExtra(StreamingService.SERVE_PATH_ARG, normalizedPath);
         intent.putExtra(StreamingService.REMOTE_ARG, remote);
@@ -181,13 +178,7 @@ public final class PinnedWebDavHelper {
         intent.putExtra(StreamingService.AUTHENTICATION_USERNAME, resolvedUser);
         intent.putExtra(StreamingService.AUTHENTICATION_PASSWORD, resolvedPassword);
 
-        try {
-            ContextCompat.startForegroundService(context, intent);
-            return true;
-        } catch (IllegalStateException | SecurityException e) {
-            FLog.e(TAG, "Unable to start WebDAV foreground service", e);
-            ActivityHelper.tryStartService(context, intent);
-            return true;
-        }
+        ActivityHelper.tryStartForegroundService(context, intent);
+        return true;
     }
 }

@@ -288,8 +288,10 @@ public class MainActivity extends AppCompatActivity
                 }
             }
         } else if (requestCode == FileExplorerFragment.STREAMING_INTENT_RESULT) {
-            Intent serveIntent = new Intent(this, StreamingService.class);
-            context.stopService(serveIntent);
+            if (!StreamingService.isServingPinned(context)) {
+                Intent serveIntent = new Intent(this, StreamingService.class);
+                context.stopService(serveIntent);
+            }
         }
     }
 
