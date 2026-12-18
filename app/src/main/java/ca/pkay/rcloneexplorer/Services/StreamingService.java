@@ -17,11 +17,13 @@ import ca.pkay.rcloneexplorer.R;
 import ca.pkay.rcloneexplorer.Rclone;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.NotificationUtils;
+import ca.pkay.rcloneexplorer.util.PinnedWebDavHelper;
 
 
 public class StreamingService extends IntentService {
 
     private static final String TAG = "StreamingService";
+    private static volatile String activeServeKey = null;
     public static final String SERVE_PATH_ARG = "ca.pkay.rcexplorer.streaming_service.arg1";
     public static final String REMOTE_ARG = "ca.pkay.rcexplorer.streaming_service.arg2";
     public static final String SHOW_NOTIFICATION_TEXT = "ca.pkay.rcexplorer.streaming_service.arg3";
@@ -54,13 +56,48 @@ public class StreamingService extends IntentService {
         rclone = new Rclone(this);
     }
 
+    public static boolean isServingSame(
+            String remoteName,
+            String servePath,
+            int protocol,
+            int port,
+            boolean allowRemoteAccess,
+            String user,
+            String password
+    ) {
+        String current = activeServeKey;
+        if (current == null) {
+            return false;
+        }
+        return current.equals(buildServeKey(remoteName, servePath, protocol, port, allowRemoteAccess, user, password));
+    }
+
+    private static String buildServeKey(
+            String remoteName,
+            String servePath,
+            int protocol,
+            int port,
+            boolean allowRemoteAccess,
+            String user,
+            String password
+    ) {
+        String safeRemote = remoteName != null ? remoteName : "";
+        String safePath = PinnedWebDavHelper.normalizePath(safeRemote, servePath);
+        String safeUser = user != null ? user : "";
+        String safePass = password != null ? password : "";
+        return safeRemote + "|" + safePath + "|" + protocol + "|" + port + "|" + allowRemoteAccess + "|" + safeUser + "|" + safePass;
+    }
+
     @Override
     protected void onHandleIntent(@Nullable Intent intent) {
         if (intent == null) {
             return;
         }
-        final String servePath = intent.getStringExtra(SERVE_PATH_ARG);
         final RemoteItem remote = intent.getParcelableExtra(REMOTE_ARG);
+        if (remote == null) {
+            return;
+        }
+        final String servePath = PinnedWebDavHelper.normalizePath(remote.getName(), intent.getStringExtra(SERVE_PATH_ARG));
         final Boolean showNotificationText = intent.getBooleanExtra(SHOW_NOTIFICATION_TEXT, false);
         final int protocol = intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP);
         final int port = intent.getIntExtra(SERVE_PORT, 8080);
@@ -78,9 +115,13 @@ public class StreamingService extends IntentService {
         Intent cancelIntent = new Intent(this, ServeCancelAction.class);
         PendingIntent cancelPendingIntent = PendingIntent.getBroadcast(this, 0, cancelIntent, flags);
 
+        String notificationTitle = (protocol == SERVE_WEBDAV)
+                ? "WebDAV: " + PinnedWebDavHelper.getDisplayLabel(remote.getName(), servePath)
+                : getString(R.string.streaming_service_notification_title);
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_streaming)
-                .setContentTitle(getString(R.string.streaming_service_notification_title))
+                .setContentTitle(notificationTitle)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(pendingIntent)
                 .addAction(R.drawable.ic_cancel_download, getString(R.string.cancel), cancelPendingIntent);
@@ -91,10 +132,22 @@ public class StreamingService extends IntentService {
             webPageIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             PendingIntent webPagePendingIntent = PendingIntent.getActivity(this, 0, webPageIntent, flags);
             builder.setContentIntent(webPagePendingIntent);
-            builder.setContentText(getString(R.string.streaming_service_notification_content, port));
+            builder.setContentText(allowRemoteAccess
+                    ? getString(R.string.streaming_service_notification_content_lan, port)
+                    : getString(R.string.streaming_service_notification_content, port));
         }
 
         startForeground(PERSISTENT_NOTIFICATION_ID, builder.build());
+
+        final String serveKey = buildServeKey(
+                remote.getName(),
+                servePath,
+                protocol,
+                port,
+                allowRemoteAccess,
+                authenticationUsername,
+                authenticationPassword
+        );
 
         switch (protocol) {
             case SERVE_FTP:
@@ -113,15 +166,26 @@ public class StreamingService extends IntentService {
         }
 
         if (runningProcess != null) {
+            activeServeKey = serveKey;
             try {
                 runningProcess.waitFor();
             } catch (InterruptedException e) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e);
+            } finally {
+                if (serveKey.equals(activeServeKey)) {
+                    activeServeKey = null;
+                }
             }
         }
 
-        if (runningProcess != null && runningProcess.exitValue() != 0) {
-            rclone.logErrorOutput(runningProcess);
+        if (runningProcess != null) {
+            try {
+                if (runningProcess.exitValue() != 0) {
+                    rclone.logErrorOutput(runningProcess);
+                }
+            } catch (IllegalThreadStateException ignored) {
+                // Process still shutting down
+            }
         }
 
         stopForeground(true);
@@ -130,6 +194,7 @@ public class StreamingService extends IntentService {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        activeServeKey = null;
         if (null != runningProcess) {
             runningProcess.destroy();
         }

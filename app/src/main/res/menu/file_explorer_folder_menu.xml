@@ -30,6 +30,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_pin_webdav"
+        android:title="@string/pin_auto_serve_webdav"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_sync"
         android:title="@string/sync"
         app:showAsAction="never" />

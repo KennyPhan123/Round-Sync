@@ -34,7 +34,6 @@
             android:id="@+id/radio_http"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:checked="true"
             android:paddingBottom="8dp"
             android:text="@string/provider_http" />
 
@@ -42,6 +41,7 @@
             android:id="@+id/radio_webdav"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:checked="true"
             android:paddingBottom="8dp"
             android:text="@string/provider_webdav" />
     </RadioGroup>
@@ -51,6 +51,12 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/allow_remote_access" />
+
+    <CheckBox
+        android:id="@+id/checkbox_pin_auto_serve"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/serve_dialog_pin_auto_serve" />
 
     <TextView
         android:layout_width="wrap_content"

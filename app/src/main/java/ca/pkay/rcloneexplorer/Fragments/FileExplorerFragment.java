@@ -90,6 +90,7 @@ import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.LargeParcel;
+import ca.pkay.rcloneexplorer.util.PinnedWebDavHelper;
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager;
 import ca.pkay.rcloneexplorer.workmanager.SyncManager;
 import de.felixnuesse.ui.BreadcrumbView;
@@ -113,6 +114,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     public static final int STREAMING_INTENT_RESULT = 468;
     private static final String TAG = "FileExplorerFragment";
     private static final String ARG_REMOTE = "remote_param";
+    private static final String ARG_INITIAL_PATH = "initial_path_param";
     private static final String SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order";
     private static final int FILE_PICKER_UPLOAD_RESULT = 186;
     private static final int FILE_PICKER_DOWNLOAD_RESULT = 204;
@@ -156,6 +158,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
     private MenuItem menuGoTo;
     private MenuItem menuLink;
     private MenuItem menuHttpServe;
+    private MenuItem menuPinWebDav;
     private MenuItem menuEmptyTrash;
     private Boolean isDarkTheme;
     private Boolean isSearchMode;
@@ -182,9 +185,16 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     @SuppressWarnings("unused")
     public static FileExplorerFragment newInstance(RemoteItem remoteItem) {
+        return newInstance(remoteItem, null);
+    }
+
+    public static FileExplorerFragment newInstance(RemoteItem remoteItem, @Nullable String initialPath) {
         FileExplorerFragment fragment = new FileExplorerFragment();
         Bundle args = new Bundle();
         args.putParcelable(ARG_REMOTE, remoteItem);
+        if (initialPath != null && !initialPath.isEmpty()) {
+            args.putString(ARG_INITIAL_PATH, initialPath);
+        }
         fragment.setArguments(args);
         return fragment;
     }
@@ -212,8 +222,15 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
         String path;
         if (savedInstanceState == null) {
-            path = "//" + remoteName;
-            directoryObject.setPath(path);
+            String initialPath = getArguments().getString(ARG_INITIAL_PATH);
+            if (initialPath != null && !initialPath.isEmpty()) {
+                path = initialPath;
+                directoryObject.setPath(path);
+                buildStackFromPath(remoteName, path);
+            } else {
+                path = "//" + remoteName;
+                directoryObject.setPath(path);
+            }
         } else {
             path = savedInstanceState.getString(SAVED_PATH);
             if (path == null) {
@@ -324,11 +341,10 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         breadcrumbView = ((FragmentActivity) context).findViewById(R.id.breadcrumb_view);
         breadcrumbView.setOnClickListener(this);
         breadcrumbView.setVisibility(View.VISIBLE);
+        breadcrumbView.clearCrumbs();
         breadcrumbView.addCrumb(remote.getDisplayName(), "//" + remoteName);
-        if (savedInstanceState != null) {
-            if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
-                breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
-            }
+        if (!directoryObject.getCurrentPath().equals("//" + remoteName)) {
+            breadcrumbView.buildBreadCrumbsFromPath(directoryObject.getCurrentPath());
         }
 
         searchBar = ((FragmentActivity) context).findViewById(R.id.search_bar);
@@ -586,7 +602,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         menuGoTo = menu.findItem(R.id.action_go_to);
         menuLink = menu.findItem(R.id.action_link);
         menuHttpServe = menu.findItem(R.id.action_serve);
+        menuPinWebDav = menu.findItem(R.id.action_pin_webdav);
         menuEmptyTrash = menu.findItem(R.id.action_empty_trash);
+        updatePinWebDavMenuTitle();
 
         if (!remote.hasTrashCan()) {
             menu.findItem(R.id.action_empty_trash).setVisible(false);
@@ -606,12 +624,29 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
     }
 
+    @Override
+    public void onPrepareOptionsMenu(@NonNull Menu menu) {
+        super.onPrepareOptionsMenu(menu);
+        updatePinWebDavMenuTitle();
+    }
+
+    private void updatePinWebDavMenuTitle() {
+        if (menuPinWebDav == null || context == null || directoryObject == null) {
+            return;
+        }
+        boolean pinnedHere = PinnedWebDavHelper.isPinnedLocation(context, remoteName, directoryObject.getCurrentPath());
+        menuPinWebDav.setTitle(pinnedHere ? R.string.unpin_auto_serve_webdav : R.string.pin_auto_serve_webdav);
+    }
+
     private void setOptionsMenuVisibility(boolean setVisible) {
         if (menuSelectAll == null || menuGoTo == null || menuLink == null || menuHttpServe == null || menuEmptyTrash == null) {
             return;
         }
 
         menuHttpServe.setVisible(setVisible);
+        if (menuPinWebDav != null) {
+            menuPinWebDav.setVisible(setVisible);
+        }
         if (!setVisible && isInMoveMode) {
             menuSelectAll.setVisible(false);
         } else {
@@ -642,6 +677,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             case R.id.action_serve:
                 serve();
                 return true;
+            case R.id.action_pin_webdav:
+                togglePinForWebDav(directoryObject.getCurrentPath());
+                return true;
             case R.id.action_empty_trash:
                 emptyTrash();
                 return true;
@@ -668,6 +706,26 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
         }
     }
 
+    private void togglePinForWebDav(String targetPath) {
+        if (PinnedWebDavHelper.isPinnedLocation(context, remoteName, targetPath)) {
+            PinnedWebDavHelper.clearPin(context);
+            Toasty.info(context, getString(R.string.pinned_webdav_disabled), Toast.LENGTH_SHORT, true).show();
+        } else {
+            SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
+            boolean allowExt = pref.getBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), false);
+            int port = PinnedWebDavHelper.DEFAULT_PORT;
+            PinnedWebDavHelper.savePin(context, remoteName, targetPath, port, allowExt, "", "");
+            PinnedWebDavHelper.startWebDavService(context, remote, targetPath, port, allowExt, "", "", true);
+            Toasty.success(
+                    context,
+                    getString(R.string.pinned_webdav_enabled, PinnedWebDavHelper.getDisplayLabel(remoteName, targetPath), port),
+                    Toast.LENGTH_LONG,
+                    true
+            ).show();
+        }
+        updatePinWebDavMenuTitle();
+    }
+
     private void serve() {
         ServeDialog serveDialog = new ServeDialog();
         serveDialog.show(getChildFragmentManager(), "serve dialog");
@@ -675,12 +733,27 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
 
     // serve callback
     @Override
-    public void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, String user, String password) {
+    public void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, String user, String password, boolean pinOnLaunch) {
+        String currentPath = directoryObject.getCurrentPath();
+        if (pinOnLaunch) {
+            int port = PinnedWebDavHelper.DEFAULT_PORT;
+            PinnedWebDavHelper.savePin(context, remoteName, currentPath, port, allowRemoteAccess, user, password);
+            PinnedWebDavHelper.startWebDavService(context, remote, currentPath, port, allowRemoteAccess, user, password, true);
+            updatePinWebDavMenuTitle();
+            Toasty.success(
+                    context,
+                    getString(R.string.pinned_webdav_enabled, PinnedWebDavHelper.getDisplayLabel(remoteName, currentPath), port),
+                    Toast.LENGTH_LONG,
+                    true
+            ).show();
+            return;
+        }
+
         // GH-87: Release old stream
         context.stopService(new Intent(context, StreamingService.class));
 
         Intent intent = new Intent(getContext(), StreamingService.class);
-        intent.putExtra(StreamingService.SERVE_PATH_ARG, directoryObject.getCurrentPath());
+        intent.putExtra(StreamingService.SERVE_PATH_ARG, currentPath);
         intent.putExtra(StreamingService.REMOTE_ARG, remote);
         intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true);
         intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, allowRemoteAccess);
@@ -1311,6 +1384,9 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
                     builder.setTitle(R.string.pick_a_protocol);
                     builder.show();
                     break;
+                case R.id.action_pin_webdav_dir:
+                    togglePinForWebDav(fileItem.getPath());
+                    break;
                 case R.id.action_download:
                     downloadList = new ArrayList<>();
                     downloadList.add(fileItem);
@@ -1337,11 +1413,19 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             }
             return true;
         });
-        popupMenu.show();
+        MenuItem pinDirItem = popupMenu.getMenu().findItem(R.id.action_pin_webdav_dir);
         if (fileItem.isDir()) {
             popupMenu.getMenu().findItem(R.id.action_open_as).setVisible(false);
+            if (pinDirItem != null) {
+                boolean pinnedDir = PinnedWebDavHelper.isPinnedLocation(context, remoteName, fileItem.getPath());
+                pinDirItem.setTitle(pinnedDir ? R.string.unpin_auto_serve_webdav : R.string.pin_auto_serve_webdav);
+                pinDirItem.setVisible(true);
+            }
         } else {
             popupMenu.getMenu().findItem(R.id.action_sync).setVisible(false);
+            if (pinDirItem != null) {
+                pinDirItem.setVisible(false);
+            }
         }
         if (!remote.hasSyncSupport()) {
             // TODO: remove once destination sync is added.
@@ -1354,6 +1438,7 @@ public class FileExplorerFragment extends Fragment implements   FileExplorerRecy
             // TODO: replace with .setTitle(copy) once destination copy is added
             popupMenu.getMenu().findItem(R.id.action_download).setVisible(false);
         }
+        popupMenu.show();
     }
 
     @Override

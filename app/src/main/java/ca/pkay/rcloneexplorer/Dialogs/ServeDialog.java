@@ -30,11 +30,12 @@ public class ServeDialog extends DialogFragment {
     private Callback callback;
     private RadioGroup protocol;
     private CheckBox allowRemoteAccess;
+    private CheckBox pinAutoServe;
     private EditText user;
     private EditText password;
 
     public interface Callback {
-        void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, String user, String password);
+        void onServeOptionsSelected(int protocol, boolean allowRemoteAccess, String user, String password, boolean pinOnLaunch);
     }
 
     @NonNull
@@ -51,8 +52,15 @@ public class ServeDialog extends DialogFragment {
 
         protocol = view.findViewById(R.id.radio_group_protocol);
         allowRemoteAccess = view.findViewById(R.id.checkbox_allow_remote_access);
+        pinAutoServe = view.findViewById(R.id.checkbox_pin_auto_serve);
         user = view.findViewById(R.id.edit_text_user);
         password = view.findViewById(R.id.edit_text_password);
+
+        pinAutoServe.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (isChecked) {
+                protocol.check(R.id.radio_webdav);
+            }
+        });
 
         SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
         if (pref.contains(getString(R.string.pref_choice_serve_dialog_allow_ext))) {
@@ -86,6 +94,7 @@ public class ServeDialog extends DialogFragment {
         super.onSaveInstanceState(outState);
         outState.putInt("protocol", protocol.getCheckedRadioButtonId());
         outState.putBoolean("allowRemoteAccess", allowRemoteAccess.isChecked());
+        outState.putBoolean("pinAutoServe", pinAutoServe.isChecked());
         if (!user.getText().toString().trim().isEmpty()) {
             outState.putString("user", user.getText().toString());
         }
@@ -102,6 +111,7 @@ public class ServeDialog extends DialogFragment {
         }
 
         allowRemoteAccess.setChecked(savedInstanceState.getBoolean("allowRemoteAccess", false));
+        pinAutoServe.setChecked(savedInstanceState.getBoolean("pinAutoServe", false));
         String savedUser = savedInstanceState.getString("user");
         if (savedUser != null) {
             user.setText(savedUser);
@@ -153,6 +163,10 @@ public class ServeDialog extends DialogFragment {
                 .putBoolean(getString(R.string.pref_choice_serve_dialog_allow_ext), allowRemoteAccess.isChecked())
                 .apply();
 
-        callback.onServeOptionsSelected(selectedProtocol, allowRemoteAccess.isChecked(), user.getText().toString(), password.getText().toString());
+        boolean pinOnLaunch = pinAutoServe.isChecked();
+        if (pinOnLaunch) {
+            selectedProtocol = Rclone.SERVE_PROTOCOL_WEBDAV;
+        }
+        callback.onServeOptionsSelected(selectedProtocol, allowRemoteAccess.isChecked(), user.getText().toString(), password.getText().toString(), pinOnLaunch);
     }
 }

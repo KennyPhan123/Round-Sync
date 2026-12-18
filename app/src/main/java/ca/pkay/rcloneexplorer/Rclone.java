@@ -603,8 +603,9 @@ public class Rclone {
                          @Nullable String password, @NonNull RemoteItem remote, @Nullable String servePath,
                          @Nullable String baseUrl) {
         String remoteName = remote.getName();
+        String safeServePath = (servePath == null || servePath.isEmpty()) ? ("//" + remoteName) : servePath;
         String localRemotePath = (remote.isRemoteType(RemoteItem.LOCAL)) ? getLocalRemotePathPrefix(remote, context)  + "/" : "";
-        String path = (servePath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + servePath;
+        String path = (safeServePath.compareTo("//" + remoteName) == 0) ? remoteName + ":" + localRemotePath : remoteName + ":" + localRemotePath + safeServePath;
         String address;
         String commandProtocol;
 
@@ -630,6 +631,32 @@ public class Rclone {
 
         ArrayList<String> params = new ArrayList<>(Arrays.asList(
                 createCommandWithOptions("serve", commandProtocol, "--addr", address, path)));
+
+        if (protocol == SERVE_PROTOCOL_WEBDAV) {
+            // Optimized for smooth 4K Remux streaming & downloading without disk cache
+            params.add("--read-only");
+            params.add("--vfs-cache-mode");
+            params.add("off");
+            params.add("--vfs-read-chunk-size");
+            params.add("64M");
+            params.add("--vfs-read-chunk-size-limit");
+            params.add("1G");
+            params.add("--buffer-size");
+            params.add("64M");
+            params.add("--vfs-handle-caching");
+            params.add("5s");
+            params.add("--dir-cache-time");
+            params.add("1000h");
+            params.add("--poll-interval");
+            params.add("15s");
+            params.add("--vfs-refresh");
+            if (remote.isRemoteType(RemoteItem.GOOGLE_DRIVE)) {
+                params.add("--drive-pacer-min-sleep");
+                params.add("10ms");
+                params.add("--drive-pacer-burst");
+                params.add("200");
+            }
+        }
 
         if(null != user && user.length() > 0) {
             params.add("--user");

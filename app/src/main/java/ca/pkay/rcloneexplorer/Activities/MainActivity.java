@@ -78,6 +78,7 @@ import ca.pkay.rcloneexplorer.Services.TriggerService;
 import ca.pkay.rcloneexplorer.util.ActivityHelper;
 import ca.pkay.rcloneexplorer.util.FLog;
 import ca.pkay.rcloneexplorer.util.PermissionManager;
+import ca.pkay.rcloneexplorer.util.PinnedWebDavHelper;
 import ca.pkay.rcloneexplorer.util.SharedPreferencesUtil;
 import de.felixnuesse.extract.updates.UpdateChecker;
 import es.dmoral.toasty.Toasty;
@@ -119,6 +120,7 @@ public class MainActivity extends AppCompatActivity
         if(!allPermissionsGranted || !completedIntroOnce) {
             startActivity(new Intent(this, OnboardingActivity.class));
             finish();
+            return;
         }
 
 
@@ -156,7 +158,11 @@ public class MainActivity extends AppCompatActivity
                 AppShortcutsHelper.populateAppShortcuts(this, rclone.getRemotes());
             }
 
-            startRemotesFragment();
+            if (rclone.isConfigEncrypted()) {
+                askForConfigPassword();
+            } else {
+                openPinnedOrRemotes();
+            }
 
             SharedPreferences.Editor editor = sharedPreferences.edit();
             editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode);
@@ -184,7 +190,7 @@ public class MainActivity extends AppCompatActivity
                 finish();
             }
         } else {
-            startRemotesFragment();
+            openPinnedOrRemotes();
         }
 
         if(MAIN_ACTIVITY_START_LOG.equals(intent.getAction())){
@@ -591,8 +597,46 @@ public class MainActivity extends AppCompatActivity
         startRemote(remote, true);
     }
 
+    private void openPinnedOrRemotes() {
+        if (PinnedWebDavHelper.isPinned(this)) {
+            String pinnedRemoteName = PinnedWebDavHelper.getPinnedRemote(this);
+            String pinnedPath = PinnedWebDavHelper.getPinnedPath(this);
+            RemoteItem pinnedRemote = rclone.getRemoteItemFromName(pinnedRemoteName);
+            if (pinnedRemote != null) {
+                int port = PinnedWebDavHelper.getPinnedPort(this);
+                boolean started = PinnedWebDavHelper.startWebDavService(
+                        this,
+                        pinnedRemote,
+                        pinnedPath,
+                        port,
+                        PinnedWebDavHelper.getAllowRemoteAccess(this),
+                        PinnedWebDavHelper.getUser(this),
+                        PinnedWebDavHelper.getPassword(this),
+                        false
+                );
+                if (started) {
+                    Toasty.info(
+                            this,
+                            getString(R.string.auto_serve_webdav_started,
+                                    PinnedWebDavHelper.getDisplayLabel(pinnedRemoteName, pinnedPath),
+                                    port),
+                            Toast.LENGTH_SHORT,
+                            true
+                    ).show();
+                }
+                startRemoteAtPath(pinnedRemote, pinnedPath, false);
+                return;
+            }
+        }
+        startRemotesFragment();
+    }
+
     private void startRemote(RemoteItem remote, boolean addToBackStack) {
-        fragment = FileExplorerFragment.newInstance(remote);
+        startRemoteAtPath(remote, null, addToBackStack);
+    }
+
+    private void startRemoteAtPath(RemoteItem remote, @Nullable String initialPath, boolean addToBackStack) {
+        fragment = FileExplorerFragment.newInstance(remote, initialPath);
         FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
         transaction.replace(R.id.flFragment, fragment, FILE_EXPLORER_FRAGMENT_TAG);
         if (addToBackStack) {
@@ -996,6 +1040,7 @@ public class MainActivity extends AppCompatActivity
                 findViewById(R.id.locked_config).setVisibility(View.GONE);
                 AppShortcutsHelper.removeAllAppShortcuts(context);
                 AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
+                openPinnedOrRemotes();
             }
         }
     }
