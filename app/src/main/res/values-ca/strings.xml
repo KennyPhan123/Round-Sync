@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Round Sync</string>
+    <string name="app_name">Blu-Ray Lover</string>
     <string name="app_description">Rclone per a Android</string>
-    <string name="app_short_name">Round Sync</string>
+    <string name="app_short_name">Blu-Ray Lover</string>
 
     <string name="title_activity_about">Quant a</string>
     <string name="title_activity_changelog">Registre de canvis</string>

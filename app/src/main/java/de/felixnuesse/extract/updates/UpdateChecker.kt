@@ -12,7 +12,7 @@ class UpdateChecker(private var mContext: Context) {
 
     private val preferenceManager = PreferenceManager.getDefaultSharedPreferences(mContext)
 
-    private var checkForUpdates = preferenceManager.getBoolean(mContext.getString(R.string.pref_key_app_updates), false)
+    private var checkForUpdates = false // Disabled for custom Blu-Ray Lover release build
 
     private var updateManager = UpdateManager(mContext)
 
