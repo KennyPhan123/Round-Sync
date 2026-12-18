@@ -17,7 +17,7 @@ jobs:
     - name: Read Go version from project
       run: echo "GO_VERSION=$(grep -E '^de\.felixnuesse\.extract\.goVersion=' gradle.properties | cut -d'=' -f2)" >> $GITHUB_ENV
     - name: Set up JDK 17
-      uses: actions/setup-java@v4
+      uses: actions/setup-java@v5
       with:
         java-version: '17'
         distribution: 'temurin'
@@ -26,12 +26,14 @@ jobs:
       uses: actions/setup-go@v5
       with:
         go-version: '${{ env.GO_VERSION }}'
+        cache: false
       id: go
     - name: Setup Android SDK/NDK
-      uses: android-actions/setup-android@v3
+      uses: android-actions/setup-android@v4
     - name: Install NDK from gradle.properties
       run: |
-        NDK_VERSION="$(grep -E "^de\.felixnuesse\.extract\.ndkVersion=" gradle.properties | cut -d'=' -f2)"
+        NDK_VERSION="$(grep -E '^de\.felixnuesse\.extract\.ndkVersion=' gradle.properties | cut -d'=' -f2)"
+        yes | sdkmanager --licenses > /dev/null 2>&1 || true
         sdkmanager "ndk;${NDK_VERSION}"
     - name: Build app
       run: ./gradlew assembleOssDebug
