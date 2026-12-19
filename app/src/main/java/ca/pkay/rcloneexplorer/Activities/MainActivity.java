@@ -107,6 +107,7 @@ public class MainActivity extends AppCompatActivity
     private Context context;
     private HashMap<Integer, RemoteItem> drawerPinnedRemoteIds;
     private int availableDrawerPinnedRemoteId;
+    private boolean pendingAutoServeRetry = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -226,9 +227,19 @@ public class MainActivity extends AppCompatActivity
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        ensurePinnedWebDavRunning();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         updatePermissionFragmentVisibility();
+        if (pendingAutoServeRetry) {
+            pendingAutoServeRetry = false;
+            ensurePinnedWebDavRunning();
+        }
         if(MAIN_ACTIVITY_START_LOG.equals(getIntent().getAction())){
             startLogFragment();
             navigationView.setCheckedItem(R.id.nav_logs);
@@ -605,32 +616,52 @@ public class MainActivity extends AppCompatActivity
             String pinnedPath = PinnedWebDavHelper.getPinnedPath(this);
             RemoteItem pinnedRemote = rclone.getRemoteItemFromName(pinnedRemoteName);
             if (pinnedRemote != null) {
-                int port = PinnedWebDavHelper.getPinnedPort(this);
-                boolean started = PinnedWebDavHelper.startWebDavService(
-                        this,
-                        pinnedRemote,
-                        pinnedPath,
-                        port,
-                        PinnedWebDavHelper.getAllowRemoteAccess(this),
-                        PinnedWebDavHelper.getUser(this),
-                        PinnedWebDavHelper.getPassword(this),
-                        false
-                );
-                if (started) {
-                    Toasty.info(
-                            this,
-                            getString(R.string.auto_serve_webdav_started,
-                                    PinnedWebDavHelper.getDisplayLabel(pinnedRemoteName, pinnedPath),
-                                    port),
-                            Toast.LENGTH_SHORT,
-                            true
-                    ).show();
-                }
                 startRemoteAtPath(pinnedRemote, pinnedPath, false);
                 return;
             }
         }
         startRemotesFragment();
+    }
+
+    private void ensurePinnedWebDavRunning() {
+        if (isFinishing() || rclone == null || rclone.isConfigEncrypted()) {
+            return;
+        }
+        if (!PinnedWebDavHelper.isPinned(this)) {
+            return;
+        }
+        if (StreamingService.isAnyActive()) {
+            return;
+        }
+        String pinnedRemoteName = PinnedWebDavHelper.getPinnedRemote(this);
+        String pinnedPath = PinnedWebDavHelper.getPinnedPath(this);
+        RemoteItem pinnedRemote = rclone.getRemoteItemFromName(pinnedRemoteName);
+        if (pinnedRemote == null) {
+            return;
+        }
+        int port = PinnedWebDavHelper.getPinnedPort(this);
+        boolean started = PinnedWebDavHelper.startWebDavService(
+                this,
+                pinnedRemote,
+                pinnedPath,
+                port,
+                PinnedWebDavHelper.getAllowRemoteAccess(this),
+                PinnedWebDavHelper.getUser(this),
+                PinnedWebDavHelper.getPassword(this),
+                false
+        );
+        if (started) {
+            Toasty.info(
+                    this,
+                    getString(R.string.auto_serve_webdav_started,
+                            PinnedWebDavHelper.getDisplayLabel(pinnedRemoteName, pinnedPath),
+                            port),
+                    Toast.LENGTH_SHORT,
+                    true
+            ).show();
+        } else if (!StreamingService.isAnyActive()) {
+            pendingAutoServeRetry = true;
+        }
     }
 
     private void startRemote(RemoteItem remote, boolean addToBackStack) {
@@ -1043,6 +1074,7 @@ public class MainActivity extends AppCompatActivity
                 AppShortcutsHelper.removeAllAppShortcuts(context);
                 AppShortcutsHelper.populateAppShortcuts(context, rclone.getRemotes());
                 openPinnedOrRemotes();
+                ensurePinnedWebDavRunning();
             }
         }
     }

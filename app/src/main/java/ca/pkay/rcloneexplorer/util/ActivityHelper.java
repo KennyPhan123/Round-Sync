@@ -99,11 +99,13 @@ public class ActivityHelper {
         }
     }
 
-    public static void tryStartForegroundService(@NonNull Context context, @NonNull Intent intent) {
+    public static boolean tryStartForegroundService(@NonNull Context context, @NonNull Intent intent) {
         try {
             ContextCompat.startForegroundService(context, intent);
+            return true;
         } catch (IllegalStateException | SecurityException e) {
             FLog.e(TAG, "Host context state is invalid, not starting foreground service", e);
+            return false;
         }
     }
 

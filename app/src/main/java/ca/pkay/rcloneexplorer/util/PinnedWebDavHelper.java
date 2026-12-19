@@ -178,7 +178,6 @@ public final class PinnedWebDavHelper {
         intent.putExtra(StreamingService.AUTHENTICATION_USERNAME, resolvedUser);
         intent.putExtra(StreamingService.AUTHENTICATION_PASSWORD, resolvedPassword);
 
-        ActivityHelper.tryStartForegroundService(context, intent);
-        return true;
+        return ActivityHelper.tryStartForegroundService(context, intent);
     }
 }

@@ -33,6 +33,8 @@ public class StreamingService extends Service {
     private static volatile String activeWebDavPath = null;
     private static volatile int activeWebDavPort = -1;
     private static volatile boolean activeWebDavHasAuth = false;
+    private static volatile Process activeProcess = null;
+    private static volatile boolean serveStarting = false;
 
     public static final String SERVE_PATH_ARG = "ca.pkay.rcexplorer.streaming_service.arg1";
     public static final String REMOTE_ARG = "ca.pkay.rcexplorer.streaming_service.arg2";
@@ -67,6 +69,22 @@ public class StreamingService extends Service {
         return null;
     }
 
+    private static boolean isProcessAlive(@Nullable Process proc) {
+        if (proc == null) {
+            return false;
+        }
+        try {
+            proc.exitValue();
+            return false;
+        } catch (IllegalThreadStateException e) {
+            return true;
+        }
+    }
+
+    public static boolean isAnyActive() {
+        return serveStarting || (activeServeKey != null && isProcessAlive(activeProcess));
+    }
+
     public static boolean isServingSame(
             String remoteName,
             String servePath,
@@ -80,11 +98,17 @@ public class StreamingService extends Service {
         if (current == null) {
             return false;
         }
+        if (!serveStarting && !isProcessAlive(activeProcess)) {
+            return false;
+        }
         return current.equals(buildServeKey(remoteName, servePath, protocol, port, allowRemoteAccess, user, password));
     }
 
     public static int getActiveUnauthWebDavPort(@Nullable String remoteName, @Nullable String dirPath) {
         if (activeServeKey == null || activeWebDavPort <= 0 || activeWebDavHasAuth || remoteName == null) {
+            return -1;
+        }
+        if (!isProcessAlive(activeProcess)) {
             return -1;
         }
         if (!remoteName.equals(activeWebDavRemote) || activeWebDavPath == null) {
@@ -135,6 +159,8 @@ public class StreamingService extends Service {
         activeWebDavPath = null;
         activeWebDavPort = -1;
         activeWebDavHasAuth = false;
+        activeProcess = null;
+        serveStarting = false;
     }
 
     private static String buildServeKey(
@@ -220,69 +246,75 @@ public class StreamingService extends Service {
                 authenticationUsername,
                 authenticationPassword
         );
+        activeServeKey = serveKey;
+        serveStarting = true;
 
         Thread worker = new Thread(() -> {
-            Process proc;
-            switch (protocol) {
-                case SERVE_FTP:
-                    proc = rclone.serve(Rclone.SERVE_PROTOCOL_FTP, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
-                    break;
-                case SERVE_WEBDAV:
-                    proc = rclone.serve(Rclone.SERVE_PROTOCOL_WEBDAV, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
-                    break;
-                case SERVE_DLNA:
-                    proc = rclone.serve(Rclone.SERVE_PROTOCOL_DLNA, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
-                    break;
-                case SERVE_HTTP:
-                default:
-                    proc = rclone.serve(Rclone.SERVE_PROTOCOL_HTTP, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
-                    break;
-            }
-
-            if (serveGeneration.get() != myGen) {
-                if (proc != null) {
-                    proc.destroy();
-                }
-                return;
-            }
-
-            runningProcess = proc;
-            if (proc != null) {
-                activeServeKey = serveKey;
-                if (protocol == SERVE_WEBDAV) {
-                    activeWebDavRemote = remote.getName();
-                    activeWebDavPath = servePath;
-                    activeWebDavPort = port;
-                    boolean hasUser = authenticationUsername != null && !authenticationUsername.isEmpty();
-                    boolean hasPass = authenticationPassword != null && !authenticationPassword.isEmpty();
-                    activeWebDavHasAuth = hasUser || hasPass;
-                } else {
-                    activeWebDavRemote = null;
-                    activeWebDavPath = null;
-                    activeWebDavPort = -1;
-                    activeWebDavHasAuth = false;
+            try {
+                Process proc;
+                switch (protocol) {
+                    case SERVE_FTP:
+                        proc = rclone.serve(Rclone.SERVE_PROTOCOL_FTP, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
+                        break;
+                    case SERVE_WEBDAV:
+                        proc = rclone.serve(Rclone.SERVE_PROTOCOL_WEBDAV, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
+                        break;
+                    case SERVE_DLNA:
+                        proc = rclone.serve(Rclone.SERVE_PROTOCOL_DLNA, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
+                        break;
+                    case SERVE_HTTP:
+                    default:
+                        proc = rclone.serve(Rclone.SERVE_PROTOCOL_HTTP, port, allowRemoteAccess, authenticationUsername, authenticationPassword, remote, servePath);
+                        break;
                 }
 
-                try {
-                    proc.waitFor();
-                } catch (InterruptedException e) {
-                    FLog.e(TAG, "serve thread interrupted while waiting for process", e);
-                    Thread.currentThread().interrupt();
-                }
-
-                try {
-                    if (serveGeneration.get() == myGen && proc.exitValue() != 0) {
-                        rclone.logErrorOutput(proc);
+                if (serveGeneration.get() != myGen) {
+                    if (proc != null) {
+                        proc.destroy();
                     }
-                } catch (IllegalThreadStateException ignored) {
-                    // Process still shutting down
+                    return;
                 }
-            }
 
-            if (serveGeneration.get() == myGen) {
-                clearActiveState();
-                stopForeground(true);
-                stopSelf(startId);
+                runningProcess = proc;
+                activeProcess = proc;
+                serveStarting = false;
+                if (proc != null) {
+                    activeServeKey = serveKey;
+                    if (protocol == SERVE_WEBDAV) {
+                        activeWebDavRemote = remote.getName();
+                        activeWebDavPath = servePath;
+                        activeWebDavPort = port;
+                        boolean hasUser = authenticationUsername != null && !authenticationUsername.isEmpty();
+                        boolean hasPass = authenticationPassword != null && !authenticationPassword.isEmpty();
+                        activeWebDavHasAuth = hasUser || hasPass;
+                    } else {
+                        activeWebDavRemote = null;
+                        activeWebDavPath = null;
+                        activeWebDavPort = -1;
+                        activeWebDavHasAuth = false;
+                    }
+
+                    try {
+                        proc.waitFor();
+                    } catch (InterruptedException e) {
+                        FLog.e(TAG, "serve thread interrupted while waiting for process", e);
+                        Thread.currentThread().interrupt();
+                    }
+
+                    try {
+                        if (serveGeneration.get() == myGen && proc.exitValue() != 0) {
+                            rclone.logErrorOutput(proc);
+                        }
+                    } catch (IllegalThreadStateException ignored) {
+                        // Process still shutting down
+                    }
+                }
+            } finally {
+                if (serveGeneration.get() == myGen) {
+                    clearActiveState();
+                    stopForeground(true);
+                    stopSelf(startId);
+                }
             }
         }, "rclone-serve-" + myGen);
         serveThread = worker;
@@ -303,6 +335,14 @@ public class StreamingService extends Service {
             thread.interrupt();
         }
         clearActiveState();
+    }
+
+    @Override
+    public void onTimeout(int startId) {
+        serveGeneration.incrementAndGet();
+        stopServeProcess();
+        stopForeground(true);
+        stopSelf(startId);
     }
 
     @Override
